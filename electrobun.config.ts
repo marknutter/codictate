@@ -102,7 +102,10 @@ export default {
       icons: "icon.iconset",
       bundleCEF: false,
       codesign: true,
-      notarize: true,
+      // A local install (built on this Mac, never downloaded) carries no
+      // quarantine flag, so Gatekeeper never asks for notarization. Set
+      // CODICTATE_SKIP_NOTARIZE=1 to sign without the Apple ID round-trip.
+      notarize: process.env.CODICTATE_SKIP_NOTARIZE !== "1",
       // Must be boolean `true` — Electrobun copies this object into the *signed*
       // entitlements plist. A string becomes `<string>…</string>`, which is invalid
       // for this key; TCC/mic then fails silently under hardened runtime.
@@ -125,7 +128,11 @@ export default {
     // Electrobun fetches {baseUrl}/{channel}-{os}-{arch}-update.json
     // Both stable and canary artifacts are uploaded to the stable release,
     // so canary users can also find updates here.
-    baseUrl: "https://github.com/EmilLykke/codictate/releases/latest/download",
+    // A fork overrides this so its build does not offer the upstream release
+    // as an "update" that would replace the fork's own code.
+    baseUrl:
+      process.env.CODICTATE_UPDATE_BASE_URL ??
+      "https://github.com/EmilLykke/codictate/releases/latest/download",
   },
   scripts: {
     preBuild: "./scripts/pre-build.ts",

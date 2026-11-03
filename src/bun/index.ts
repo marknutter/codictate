@@ -558,11 +558,15 @@ function startKeyboard() {
           if (
             !currentPermissions.accessibility &&
             !accessibilityRefreshScheduled &&
-            keyboard.isAlive
+            keyboard.isAlive &&
+            Date.now() - lastKeyboardRespawnMs >= KEYBOARD_RESPAWN_MIN_MS
           ) {
             accessibilityRefreshScheduled = true
             setTimeout(() => {
               if (!currentPermissions.accessibility && keyboard.isAlive) {
+                // Without this floor a missing Accessibility grant restarted the
+                // KeyListener every ~3s for as long as the app ran.
+                lastKeyboardRespawnMs = Date.now()
                 void (async () => {
                   await keyboard.stopActiveParakeetStream()
                   keyboard.stop()
