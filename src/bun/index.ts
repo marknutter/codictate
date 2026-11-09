@@ -3,7 +3,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import Electrobun, { Updater, Utils } from 'electrobun/bun'
 import type { PermissionState, SettingsPane } from '../shared/types'
-import { findDevices, type AudioDeviceSnapshot } from './utils/audio/devices'
+import {
+  findDevices,
+  watchDevices,
+  type AudioDeviceSnapshot,
+} from './utils/audio/devices'
 import { duckDelayAfterStartChimeMs } from './utils/sound/play-sound'
 import { checkMicrophoneAuthorization } from './utils/audio/check-mic-authorization'
 import { checkNativePermissions } from './utils/keyboard/check-native-permissions'
@@ -313,8 +317,7 @@ const onDeviceSelected = (device: number) => {
 
 function startDeviceMonitor() {
   let snapshot = JSON.stringify(deviceSnapshot)
-  setInterval(async () => {
-    const newDeviceSnapshot = await findDevices()
+  watchDevices((newDeviceSnapshot) => {
     const newSnapshot = JSON.stringify(newDeviceSnapshot)
     if (newSnapshot === snapshot) return
     snapshot = newSnapshot
@@ -343,7 +346,7 @@ function startDeviceMonitor() {
         newDeviceSnapshot.details
       ),
     })
-  }, 5000)
+  })
 }
 
 const onOpenSettings = () => {
@@ -499,6 +502,7 @@ function notifyFailedDictation(failure: FailedTranscription): void {
 }
 
 let permissionPoll: ReturnType<typeof setInterval> | null = null
+let lastLoggedPermissions = ''
 let lastKeyboardRespawnMs = 0
 const KEYBOARD_RESPAWN_MIN_MS = 30_000
 
@@ -530,6 +534,14 @@ function startKeyboard() {
         ),
       }
       win.send.updatePermissions(currentPermissions)
+
+      const permissionKey = JSON.stringify(currentPermissions)
+      if (permissionKey !== lastLoggedPermissions) {
+        lastLoggedPermissions = permissionKey
+        log('permissions', 'permission state changed', {
+          ...currentPermissions,
+        })
+      }
 
       if (allPermissionsGranted(currentPermissions)) {
         if (permissionPoll) {

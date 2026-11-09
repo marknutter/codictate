@@ -31,6 +31,41 @@ pub fn handle_list_devices() -> ExitCode {
     }
 }
 
+/// Long-lived device watcher: emits the device map once, then again whenever it changes,
+/// until stdin closes. One process for the app's lifetime instead of a `--list-devices`
+/// spawn every few seconds. The device set is re-read in-process on a short interval.
+pub fn handle_watch_devices() -> ExitCode {
+    std::thread::spawn(|| {
+        use std::io::BufRead;
+        for line in std::io::stdin().lock().lines() {
+            if line.is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+
+    let mut last: Option<String> = None;
+    loop {
+        match devices::list_input_device_map() {
+            Ok(devices) => {
+                let snapshot = serde_json::to_string(&devices).unwrap_or_default();
+                if last.as_deref() != Some(snapshot.as_str()) {
+                    if let Err(err) = emit_json(&devices) {
+                        eprintln!(
+                            "CodictateWindowsHelper --watch-devices failed to write JSON: {err}"
+                        );
+                        return ExitCode::from(1);
+                    }
+                    last = Some(snapshot);
+                }
+            }
+            Err(err) => eprintln!("CodictateWindowsHelper --watch-devices list failed: {err}"),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+}
+
 pub fn handle_mic_authorization() -> ExitCode {
     let message = MicrophoneAuthorizationMessage {
         microphone: default_input_available(),
