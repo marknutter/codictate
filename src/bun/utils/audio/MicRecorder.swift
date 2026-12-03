@@ -115,6 +115,7 @@ private func restoreOutputDuck(_ saved: SavedOutputVolume) {
 }
 
 // CLI: MicRecorder --list-devices  → one line JSON {"0":"Mic Name",...}
+//      MicRecorder --watch-devices → that line now and on every device change, until stdin closes
 //      MicRecorder record <path> <index> <maxSeconds> [duckDelayMs] [duckLevel] [duckHeadphones] [duckBuiltIn]
 // duckDelayMs:    optional 0…10000, ms to wait after record() before lowering output (default 248).
 // duckLevel:      optional 0…100 (default 0). Duck target for enabled outputs:
@@ -361,25 +362,65 @@ if args.count >= 2, args[1] == "--mic-authorization" {
     exit(0)
 }
 
-if args.count >= 2, args[1] == "--list-devices" {
+func inputDeviceJSON() -> String {
     let devs = listInputDevices()
     var dict: [String: String] = [:]
     for (i, pair) in devs.enumerated() {
         dict[String(i)] = pair.1
     }
-    if let data = try? JSONSerialization.data(withJSONObject: dict),
+    if let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
         let s = String(data: data, encoding: .utf8)
     {
-        print(s)
-    } else {
-        print("{}")
+        return s
     }
+    return "{}"
+}
+
+if args.count >= 2, args[1] == "--list-devices" {
+    print(inputDeviceJSON())
     exit(0)
+}
+
+/// Long-lived: prints the device list once, then again whenever Core Audio reports the
+/// device set changed. Replaces spawning `--list-devices` every few seconds. Exits when
+/// stdin closes, so it never outlives the Bun host.
+if args.count >= 2, args[1] == "--watch-devices" {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    var last = inputDeviceJSON()
+    print(last)
+
+    var address = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+    let status = AudioObjectAddPropertyListenerBlock(
+        AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main
+    ) { _, _ in
+        // Core Audio can fire before a new device finishes publishing its streams.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            let next = inputDeviceJSON()
+            if next != last {
+                last = next
+                print(next)
+            }
+        }
+    }
+    if status != noErr {
+        fputs("MicRecorder: device listener registration failed (\(status))\n", stderr)
+        exit(1)
+    }
+
+    Thread.detachNewThread {
+        while readLine(strippingNewline: true) != nil {}
+        exit(0)
+    }
+    dispatchMain()
 }
 
 guard args.count >= 5, args[1] == "record" else {
     fputs(
-        "usage: MicRecorder --mic-authorization\n       MicRecorder --list-devices\n       MicRecorder record <wavPath> <deviceIndex> <maxSeconds> [duckDelayMs] [duckLevel] [duckHeadphones] [duckBuiltIn]\n",
+        "usage: MicRecorder --mic-authorization\n       MicRecorder --list-devices\n       MicRecorder --watch-devices\n       MicRecorder record <wavPath> <deviceIndex> <maxSeconds> [duckDelayMs] [duckLevel] [duckHeadphones] [duckBuiltIn]\n",
         stderr
     )
     exit(2)

@@ -3,7 +3,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import Electrobun, { Updater, Utils } from 'electrobun/bun'
 import type { PermissionState, SettingsPane } from '../shared/types'
-import { findDevices, type AudioDeviceSnapshot } from './utils/audio/devices'
+import {
+  findDevices,
+  watchDevices,
+  type AudioDeviceSnapshot,
+} from './utils/audio/devices'
 import { duckDelayAfterStartChimeMs } from './utils/sound/play-sound'
 import { checkMicrophoneAuthorization } from './utils/audio/check-mic-authorization'
 import { checkNativePermissions } from './utils/keyboard/check-native-permissions'
@@ -281,6 +285,9 @@ const win = setupWindow({
 })
 
 indicatorRef.current = setupIndicatorWindow({
+  // Shift+Return in the editable box: the same stop-and-paste as the Dictation Shortcut.
+  // `keyboard` is assigned below; this only runs once a Live Transcription is streaming.
+  onSubmit: () => void keyboard.commitActiveParakeetStream(),
   getSettings: () => UserAppConfig.getSettings(),
   getRecordingIndicatorPosition: () =>
     UserAppConfig.getRecordingIndicatorPosition(),
@@ -313,8 +320,7 @@ const onDeviceSelected = (device: number) => {
 
 function startDeviceMonitor() {
   let snapshot = JSON.stringify(deviceSnapshot)
-  setInterval(async () => {
-    const newDeviceSnapshot = await findDevices()
+  watchDevices((newDeviceSnapshot) => {
     const newSnapshot = JSON.stringify(newDeviceSnapshot)
     if (newSnapshot === snapshot) return
     snapshot = newSnapshot
@@ -343,7 +349,7 @@ function startDeviceMonitor() {
         newDeviceSnapshot.details
       ),
     })
-  }, 5000)
+  })
 }
 
 const onOpenSettings = () => {
@@ -499,6 +505,7 @@ function notifyFailedDictation(failure: FailedTranscription): void {
 }
 
 let permissionPoll: ReturnType<typeof setInterval> | null = null
+let lastLoggedPermissions = ''
 let lastKeyboardRespawnMs = 0
 const KEYBOARD_RESPAWN_MIN_MS = 30_000
 
@@ -531,6 +538,14 @@ function startKeyboard() {
       }
       win.send.updatePermissions(currentPermissions)
 
+      const permissionKey = JSON.stringify(currentPermissions)
+      if (permissionKey !== lastLoggedPermissions) {
+        lastLoggedPermissions = permissionKey
+        log('permissions', 'permission state changed', {
+          ...currentPermissions,
+        })
+      }
+
       if (allPermissionsGranted(currentPermissions)) {
         if (permissionPoll) {
           clearInterval(permissionPoll)
@@ -558,11 +573,15 @@ function startKeyboard() {
           if (
             !currentPermissions.accessibility &&
             !accessibilityRefreshScheduled &&
-            keyboard.isAlive
+            keyboard.isAlive &&
+            Date.now() - lastKeyboardRespawnMs >= KEYBOARD_RESPAWN_MIN_MS
           ) {
             accessibilityRefreshScheduled = true
             setTimeout(() => {
               if (!currentPermissions.accessibility && keyboard.isAlive) {
+                // Without this floor a missing Accessibility grant restarted the
+                // KeyListener every ~3s for as long as the app ran.
+                lastKeyboardRespawnMs = Date.now()
                 void (async () => {
                   await keyboard.stopActiveParakeetStream()
                   keyboard.stop()
@@ -656,7 +675,17 @@ function startKeyboard() {
       }
     },
     reportDictationPlan,
-    reportFailedDictation
+    reportFailedDictation,
+    // The Staging Overlay: the indicator shapes the running transcript and shows it while
+    // the Live Transcription streams. Nothing is pasted until the Dictation ends.
+    (update) => indicatorRef.current?.onLiveText(update),
+    {
+      collectEditedText: async (finalTranscript) =>
+        (await indicatorRef.current?.collectEditedText(finalTranscript)) ??
+        null,
+      isEditing: () => indicatorRef.current?.isEditing() ?? false,
+      releaseFocus: () => indicatorRef.current?.releaseFocus(),
+    }
   )
 }
 

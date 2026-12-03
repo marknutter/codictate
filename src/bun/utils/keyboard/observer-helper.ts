@@ -9,6 +9,10 @@ interface ObserverCommand {
 }
 
 let observerSend: ((cmd: ObserverCommand) => void) | null = null
+/** The one live helper. `startObserverHelper` runs on every KeyListener restart,
+ *  and a restart that left the old helper alive leaked one process per restart:
+ *  thousands of AX observers in an hour, enough to stall the whole desktop. */
+let observerProc: ReturnType<typeof Bun.spawn> | null = null
 
 function countTokens(text: string): number {
   return text.match(/\S+/g)?.length ?? 0
@@ -110,9 +114,23 @@ export function startObserverHelper(
     return
   }
 
+  if (observerProc) {
+    log(
+      'observer',
+      'stopping previous CodictateObserverHelper before respawn',
+      {
+        pid: observerProc.pid,
+      }
+    )
+    observerSend = null
+    observerProc.kill()
+    observerProc = null
+  }
+
   let proc: ReturnType<typeof Bun.spawn>
   try {
     proc = Bun.spawn([binaryPath], { stdout: 'pipe', stdin: 'pipe' })
+    observerProc = proc
   } catch {
     log(
       'observer',
@@ -136,6 +154,7 @@ export function startObserverHelper(
       'CodictateObserverHelper pipe setup failed — auto-learn disabled'
     )
     proc.kill()
+    observerProc = null
     return
   }
 
@@ -158,6 +177,9 @@ export function startObserverHelper(
 
   proc.exited.then((code) => {
     log('observer', 'CodictateObserverHelper exited', { code })
+    // A replaced helper exiting must not clear its successor's channel.
+    if (observerProc !== proc) return
+    observerProc = null
     observerSend = null
   })
 

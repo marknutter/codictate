@@ -13,6 +13,7 @@ fn print_help() {
     println!("Windows helper entrypoint for Codictate.");
     println!("Implemented:");
     println!("  --list-devices");
+    println!("  --watch-devices");
     println!("  --mic-authorization");
     println!("  indicator");
     println!("  keyboard-hook");
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("--list-devices") => audio::handle_list_devices(),
+        Some("--watch-devices") => audio::handle_watch_devices(),
         Some("--mic-authorization") => audio::handle_mic_authorization(),
         Some("indicator") => indicator::handle_indicator(),
         Some("keyboard-hook") => keyboard::handle_keyboard_hook(),
