@@ -4,7 +4,39 @@ import { getPlatformRuntime } from '../../platform/runtime'
 import { indicatorWireStatus } from './indicator-state'
 import type { StagingOverlayText } from './staging-overlay-text'
 
-type MoveEvent = { type: 'move'; x?: number; y?: number }
+type HelperEvent = {
+  type?: string
+  x?: number
+  y?: number
+  epoch?: number
+  rawCommittedEnd?: number
+  frozePartial?: boolean
+  active?: boolean
+  requestId?: number
+  text?: string
+  edited?: boolean
+}
+
+/** The user moved the insertion point in the editable Staging Overlay (macOS). */
+export type StagingAnchorEvent = {
+  epoch: number
+  rawCommittedEnd: number
+  frozePartial: boolean
+}
+
+/** The box's text, returned for a `collect` request. */
+export type StagingCollected = {
+  requestId: number
+  text: string
+  edited: boolean
+}
+
+export type NativeIndicatorEvents = {
+  onMove?: (x: number, y: number) => void
+  onAnchor?: (event: StagingAnchorEvent) => void
+  onEditing?: (active: boolean) => void
+  onCollected?: (collected: StagingCollected) => void
+}
 
 export type NativeIndicatorHelper = {
   show: (
@@ -19,12 +51,21 @@ export type NativeIndicatorHelper = {
    * The Staging Overlay's text. Both parts empty collapses the overlay back to the orb.
    * See the `text` command in docs/RECORDING_INDICATOR.md.
    */
-  setText: (text: StagingOverlayText) => void
+  setText: (
+    text: StagingOverlayText,
+    meta?: { epoch: number; rawCommittedEnd: number }
+  ) => void
+  /** Empty the box and forget its edit state; the end of a Dictation. */
+  reset: () => void
+  /** Give keyboard focus back to the app the user was in. */
+  releaseFocus: () => void
+  /** Ask for the box's text; answered by `onCollected` with the same `requestId`. */
+  collect: (requestId: number) => void
   dispose: () => void
 }
 
 export function createNativeIndicatorHelper(
-  onMove?: (x: number, y: number) => void
+  events: NativeIndicatorEvents = {}
 ): NativeIndicatorHelper | null {
   const helperPath = findBinary('window')
   if (!helperPath) return null
@@ -54,13 +95,34 @@ export function createNativeIndicatorHelper(
         buffer = buffer.slice(newlineIndex + 1)
         if (line !== '') {
           try {
-            const event = JSON.parse(line) as MoveEvent
+            const event = JSON.parse(line) as HelperEvent
             if (
               event.type === 'move' &&
               typeof event.x === 'number' &&
               typeof event.y === 'number'
             ) {
-              onMove?.(event.x, event.y)
+              events.onMove?.(event.x, event.y)
+            } else if (
+              event.type === 'anchor' &&
+              typeof event.epoch === 'number' &&
+              typeof event.rawCommittedEnd === 'number'
+            ) {
+              events.onAnchor?.({
+                epoch: event.epoch,
+                rawCommittedEnd: event.rawCommittedEnd,
+                frozePartial: event.frozePartial === true,
+              })
+            } else if (event.type === 'editing') {
+              events.onEditing?.(event.active === true)
+            } else if (
+              event.type === 'collected' &&
+              typeof event.requestId === 'number'
+            ) {
+              events.onCollected?.({
+                requestId: event.requestId,
+                text: typeof event.text === 'string' ? event.text : '',
+                edited: event.edited === true,
+              })
             }
           } catch {
             /* ignore non-protocol stdout */
@@ -94,12 +156,22 @@ export function createNativeIndicatorHelper(
     setTheme(theme) {
       send({ command: 'theme', theme })
     },
-    setText(text) {
+    setText(text, meta) {
       send({
         command: 'text',
         committed: text.committed,
         partial: text.partial,
+        ...(meta ?? {}),
       })
+    },
+    reset() {
+      send({ command: 'reset' })
+    },
+    releaseFocus() {
+      send({ command: 'releaseFocus' })
+    },
+    collect(requestId) {
+      send({ command: 'collect', requestId })
     },
     dispose() {
       try {

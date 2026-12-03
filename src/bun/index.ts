@@ -675,7 +675,14 @@ function startKeyboard() {
     reportFailedDictation,
     // The Staging Overlay: the indicator shapes the running transcript and shows it while
     // the Live Transcription streams. Nothing is pasted until the Dictation ends.
-    (update) => indicatorRef.current?.onLiveText(update)
+    (update) => indicatorRef.current?.onLiveText(update),
+    {
+      collectEditedText: async (finalTranscript) =>
+        (await indicatorRef.current?.collectEditedText(finalTranscript)) ??
+        null,
+      isEditing: () => indicatorRef.current?.isEditing() ?? false,
+      releaseFocus: () => indicatorRef.current?.releaseFocus(),
+    }
   )
 }
 

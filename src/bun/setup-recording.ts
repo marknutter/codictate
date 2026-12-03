@@ -54,6 +54,7 @@ import {
 import { DICTATION_HOLD_QUALIFY_MS } from '../shared/dictation-shortcut'
 import type { AppStatus, ShortcutId } from '../shared/types'
 import {
+  outcomeFromEditedText,
   outcomeFromTranscript,
   runDictation,
   type DictationOutcome,
@@ -149,7 +150,19 @@ export const setupRecording = (
    * the overlay applies the Scratch Command by the same rule the paste does. For the Staging
    * Overlay to draw; nothing is pasted until the end.
    */
-  onLiveTranscriptText?: (update: LiveTranscriptUpdate) => void
+  onLiveTranscriptText?: (update: LiveTranscriptUpdate) => void,
+  /**
+   * The editable Staging Overlay (macOS). At the end of a Live Transcription the user edited,
+   * its text is what gets pasted; Escape while it has focus leaves the box instead of
+   * cancelling the Dictation.
+   */
+  stagingOverlay?: {
+    collectEditedText: (
+      finalTranscript: string
+    ) => Promise<{ text: string } | null>
+    isEditing: () => boolean
+    releaseFocus: () => void
+  }
 ) => {
   let recorderProc: ReturnType<typeof Bun.spawn> | null = null
   let recordingSession: RecordingSession | null = null
@@ -539,6 +552,18 @@ export const setupRecording = (
         // its own - the same bookkeeping a Batch Dictation does.
         await appConfig.acceptPreviouslyAppliedEntries()
 
+        const edited =
+          (await stagingOverlay?.collectEditedText(end.text)) ?? null
+        if (edited !== null) {
+          log('stream', 'pasting edited Staging Overlay text', {
+            chars: edited.text.length,
+          })
+          await deliverDictationOutcome(
+            outcomeFromEditedText({ plan, text: edited.text, durationMs })
+          )
+          return
+        }
+
         const outcome = await outcomeFromTranscript({
           plan,
           rawTranscript: end.text,
@@ -898,6 +923,13 @@ export const setupRecording = (
     }
 
     if (keyEvent.keycode === Key.escape && keyEvent.keyDown) {
+      if (streamSession !== null && stagingOverlay?.isEditing()) {
+        // Escape in the editable box leaves the box; the Dictation keeps running. A second
+        // Escape, with focus back in the app, cancels as usual.
+        log('shortcut', 'escape leaving the Staging Overlay')
+        stagingOverlay.releaseFocus()
+        return
+      }
       if (streamSession !== null) {
         log('shortcut', 'escape stopping active stream session')
         if (appConfig.getSoundEffectsEnabled()) playCancelSound()

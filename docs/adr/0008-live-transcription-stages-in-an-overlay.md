@@ -82,3 +82,14 @@ written to History so the words are not lost.
 - **Keep type-as-you-go as a separate mode.** See above.
 - **Clicking a word in the overlay to fix it.** Needs the overlay to take focus, which breaks the
   paste target and the fullscreen-Space behaviour the indicator was rebuilt natively to get.
+
+## Amendment: the overlay is editable on macOS
+
+Clicking a word to fix it was rejected above because the overlay would have to take focus,
+breaking the paste target. A non-activating `NSPanel` can take keyboard focus without
+activating Codictate, which keeps the previous app frontmost, so the objection does not hold on
+macOS. The overlay there is now an editable, scrollable text box: the Dictation keeps running
+while the user edits, new speech goes to the cursor, and the shortcut stops and pastes the box
+verbatim. An edited Dictation skips the Dictionary and the Formatting Mode, since they would
+rewrite typed text; "what is pasted is what was shown" still holds, because the box is what
+was shown. Windows keeps the read-only overlay. Details in `docs/RECORDING_INDICATOR.md`.

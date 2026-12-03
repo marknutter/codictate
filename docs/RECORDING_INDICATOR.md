@@ -48,7 +48,15 @@ while the window is wider for the Staging Overlay.
 | `status` | `status`: `ready`, `recording` or `transcribing` | Changes the orb's state |
 | `theme` | `theme`: `light`, `dark` or `system` | Light or dark drawing |
 | `text` | `committed`, `partial` (strings, both default to `""`) | Sets the Staging Overlay's text; both empty collapses back to the orb |
+| `reset` | | macOS: empties the editable box and its edit state (the end of a Dictation) |
+| `releaseFocus` | | macOS: gives keyboard focus back to the app the user was in |
+| `collect` | `requestId` | macOS: answered with `{"type":"collected","requestId":…,"text":…,"edited":…}` |
 | `quit` | | Exits the helper |
+
+On macOS `text` also carries `epoch` and `rawCommittedEnd`, and the helper reports
+`{"type":"anchor","epoch":…,"rawCommittedEnd":…,"frozePartial":…}` when the user types or moves
+the cursor in the box, and `{"type":"editing","active":…}` when the box gains or loses keyboard
+focus. See [Editable box (macOS)](#editable-box-macos).
 
 `text` is drawn as `committed` followed immediately by `partial`, verbatim: the helper adds no
 separator, so `partial` carries its own leading space. `committed` is text Parakeet will not
@@ -103,14 +111,38 @@ Live Transcription because `streaming` is an active status.
   screen's visible frame it grows to the left. It is kept 8pt inside the visible frame, and the
   orb itself never moves.
 - Text is the 14pt system font with 18pt lines, 14pt horizontal and 10pt vertical padding. The
-  panel is as wide as the text on one line, up to a 340pt text column, then wraps. At most four
-  lines are visible; the text is bottom-aligned and clipped, so older lines scroll off the top.
+  panel is as wide as the text on one line, up to a 520pt text column, then wraps. Up to twelve
+  lines are visible; past that the box scrolls, following the newest speech unless the user is
+  editing elsewhere.
 - Dark theme: black panel at 88% opacity, committed text white at 92%, partial white at 48%.
   Light theme: white panel at 96%, committed black at 92%, partial black at 48%. `system`
   follows the macOS appearance, like the orb.
-- The panel is still the same non-activating `NSPanel` (`canBecomeKey` and `canBecomeMain` are
-  false; nothing calls `makeKey` or `activate`), so typing and the final paste go to whatever app
-  has focus, and it keeps working in fullscreen Spaces.
+- The panel is a non-activating `NSPanel` with `becomesKeyOnlyIfNeeded`: clicking the text
+  makes it key without activating Codictate, so the app the user was in stays frontmost and
+  gets the final paste, and it keeps working in fullscreen Spaces. A click on the orb never
+  takes focus.
+
+### Editable box (macOS)
+
+The text is an `NSTextView` the user can click into and edit while the Dictation keeps running.
+
+- The box holds the user's text plus one live range, the speech chunk Bun is still sending.
+  Committed speech is full colour; the segment in progress is grey and read-only until it
+  commits at the next pause, so an edit can never lose words Parakeet is still revising.
+- Typing or moving the cursor anchors: committed speech freezes in place, the grey segment is
+  pulled out, and a new live range starts at the cursor. Bun then sends only speech after the
+  anchor (`src/bun/utils/window/staging-anchor.ts`), so new speech lands where the cursor is.
+  A space is added between inserted speech and adjacent text.
+- The Scratch Command applies to the live chunk only, never to typed text.
+- Pressing the Dictation Shortcut stops as usual. If the box was edited, Bun sends the final
+  transcript into it, takes its text with `collect`, focus returns to the previous app, and the
+  box is pasted verbatim (`outcomeFromEditedText`: no Dictionary, brand table, Self-correction
+  cleanup or Formatting Mode, which would rewrite typed text). An unedited Dictation goes
+  through the pipeline exactly as before.
+- Escape while the box has focus returns focus to the app and the Dictation continues; Escape
+  with focus elsewhere cancels as before. The shortcut keypress is swallowed by the KeyListener,
+  so it is never typed into the box.
+- Windows keeps the read-only overlay.
 
 ### Windows layout
 

@@ -136,6 +136,29 @@ export async function runDictation(
  * in that order. It cannot fail - a Formatting Backend failure degrades to the Raw Transcript
  * - so it returns an Outcome rather than a Result.
  */
+/**
+ * The Dictation Outcome for a Live Transcription the user edited in the Staging Overlay.
+ * The box's text is pasted as the user left it: no Scratch Command, brand table, Dictionary,
+ * Self-correction cleanup or Formatting Mode, because each of those would rewrite text the
+ * user typed. Only surrounding whitespace is trimmed.
+ */
+export function outcomeFromEditedText(request: {
+  plan: RunnableDictationPlan
+  text: string
+  durationMs: number
+}): DictationOutcome {
+  const text = request.text.trim()
+  return {
+    status: 'ok',
+    raw: text,
+    output: text,
+    formattingUsed: false,
+    engineId: request.plan.speechModelId,
+    languageId: request.plan.transcriptionLanguageId,
+    durationMs: request.durationMs,
+  }
+}
+
 export async function outcomeFromTranscript(
   request: TranscriptOutcomeRequest
 ): Promise<DictationOutcome> {
