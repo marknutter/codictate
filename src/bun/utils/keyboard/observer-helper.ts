@@ -115,9 +115,13 @@ export function startObserverHelper(
   }
 
   if (observerProc) {
-    log('observer', 'stopping previous CodictateObserverHelper before respawn', {
-      pid: observerProc.pid,
-    })
+    log(
+      'observer',
+      'stopping previous CodictateObserverHelper before respawn',
+      {
+        pid: observerProc.pid,
+      }
+    )
     observerSend = null
     observerProc.kill()
     observerProc = null
