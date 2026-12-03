@@ -357,6 +357,18 @@ final class IndicatorPanel: NSPanel {
 @MainActor
 final class StagingTextView: NSTextView {
   override func cancelOperation(_ sender: Any?) {}
+
+  /// Shift+Return stops the Dictation and pastes the box, like the Dictation Shortcut.
+  /// Plain Return still inserts a newline.
+  override func keyDown(with event: NSEvent) {
+    let isReturn = event.keyCode == 36 || event.keyCode == 76
+    let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if isReturn && modifiers == .shift {
+      emitEvent(["type": "submit"])
+      return
+    }
+    super.keyDown(with: event)
+  }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
@@ -449,6 +461,7 @@ final class IndicatorController {
   /// transcript, is what gets pasted.
   private var anchoredThisSession = false
   private var pendingUserChange: (range: NSRange, length: Int)?
+  private var pendingPartialText: String?
   /// The app that was frontmost when the box took focus; it gets focus back.
   private var previousApp: NSRunningApplication?
 
@@ -737,25 +750,20 @@ final class IndicatorController {
     }
   }
 
+  /// The grey text the box shows right now: the live range after its committed part.
+  private func currentPartialText() -> String {
+    guard let storage = textView?.textStorage else { return "" }
+    let length = liveRange.length - liveCommittedLength
+    guard length > 0 else { return "" }
+    return (storage.string as NSString).substring(
+      with: NSRange(location: liveRange.location + liveCommittedLength, length: length))
+  }
+
   private func userWillChange(range: NSRange, replacement: String?) -> Bool {
     if applyingUpdate { return true }
-    // Grey text is speech Parakeet is still revising. Editing it would freeze the segment
-    // as shown and lose whatever the user says next in that segment, so it is read-only
-    // until it commits (turns full colour) at the next pause.
-    let partialRange = NSRange(
-      location: liveRange.location + liveCommittedLength,
-      length: liveRange.length - liveCommittedLength)
-    if partialRange.length > 0 {
-      let touches =
-        range.length == 0
-        ? (range.location > partialRange.location
-          && range.location < partialRange.location + partialRange.length)
-        : NSIntersectionRange(range, partialRange).length > 0
-      if touches {
-        NSSound.beep()
-        return false
-      }
-    }
+    // The grey text as Parakeet's words left it, before the edit touches it: Bun skips
+    // that many words of the segment, so the edit and the speech never collide.
+    pendingPartialText = currentPartialText()
     pendingUserChange = (range, (replacement as NSString?)?.length ?? 0)
     return true
   }
@@ -764,28 +772,20 @@ final class IndicatorController {
     if applyingUpdate { return }
     guard let change = pendingUserChange else { return }
     pendingUserChange = nil
+    let frozenPartial = pendingPartialText ?? currentPartialText()
+    pendingPartialText = nil
     let liveEnd = liveRange.location + liveRange.length
-    let partialStart = liveRange.location + liveCommittedLength
     let changeEnd = change.range.location + change.range.length
     let delta = change.length - change.range.length
-    var editedLiveText = false
     if changeEnd <= liveRange.location {
       liveRange.location += delta
     } else if change.range.location >= liveEnd {
       // After the live range: nothing moves.
-    } else if changeEnd <= partialStart {
-      // Inside the committed speech of the live range (or right before the grey part):
-      // the anchor below freezes that speech anyway, edit included.
-      liveRange.length += delta
-      liveCommittedLength += delta
     } else {
-      // Unreachable while grey text is read-only (`userWillChange`); kept so a future
-      // change cannot corrupt the ranges. The live text freezes as the user left it.
-      editedLiveText = true
-      liveRange = NSRange(location: liveRange.location, length: 0)
-      liveCommittedLength = 0
+      // Inside the live speech: it all freezes below, edit included.
+      liveRange.length = max(0, liveRange.length + delta)
     }
-    anchor(liveTextAlreadyFrozen: editedLiveText)
+    anchor(frozenPartial: frozenPartial)
     applyLayout()
   }
 
@@ -796,31 +796,21 @@ final class IndicatorController {
     // A drag-selection is not a place to put speech yet; wait until it collapses.
     if selection.length > 0 { return }
     if selection.location == liveRange.location + liveRange.length { return }
-    anchor(liveTextAlreadyFrozen: false)
+    anchor(frozenPartial: currentPartialText())
   }
 
-  /// Freeze the committed speech where it is, pull the segment in progress out, and start a
-  /// new live range at the cursor. Bun resends that segment for the new epoch.
-  private func anchor(liveTextAlreadyFrozen: Bool) {
+  /// Freeze all the speech the box shows where it is - committed and grey alike turn full
+  /// colour and become ordinary text - and start a new empty live range at the cursor. Bun
+  /// then sends only speech that comes after what was frozen, so new words land at the
+  /// cursor and nothing already shown moves. Only attributes change here, never characters,
+  /// so ranges captured before an edit stay valid.
+  private func anchor(frozenPartial: String) {
     guard let textView, let storage = textView.textStorage else { return }
     let (foreground, _) = colors()
-    let partialLength = liveRange.length - liveCommittedLength
     applyingUpdate = true
-    if liveRange.length > 0 {
-      storage.addAttribute(.foregroundColor, value: foreground, range: liveRange)
-    }
-    if !liveTextAlreadyFrozen, partialLength > 0 {
-      let partialRange = NSRange(
-        location: liveRange.location + liveCommittedLength, length: partialLength)
-      let selection = textView.selectedRange()
-      storage.deleteCharacters(in: partialRange)
-      var location = selection.location
-      if location >= partialRange.location + partialRange.length {
-        location -= partialRange.length
-      } else if location > partialRange.location {
-        location = partialRange.location
-      }
-      textView.setSelectedRange(NSRange(location: location, length: 0))
+    let clamped = NSIntersectionRange(liveRange, NSRange(location: 0, length: storage.length))
+    if clamped.length > 0 {
+      storage.addAttribute(.foregroundColor, value: foreground, range: clamped)
     }
     let selection = textView.selectedRange()
     liveRange = NSRange(location: selection.location + selection.length, length: 0)
@@ -832,7 +822,7 @@ final class IndicatorController {
       "type": "anchor",
       "epoch": epoch,
       "rawCommittedEnd": lastRawCommittedEnd,
-      "frozePartial": liveTextAlreadyFrozen,
+      "frozenPartial": frozenPartial,
     ])
   }
 
@@ -875,6 +865,7 @@ final class IndicatorController {
     epoch = 0
     anchoredThisSession = false
     pendingUserChange = nil
+    pendingPartialText = nil
     applyLayout()
   }
 

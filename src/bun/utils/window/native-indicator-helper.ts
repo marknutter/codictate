@@ -10,7 +10,7 @@ type HelperEvent = {
   y?: number
   epoch?: number
   rawCommittedEnd?: number
-  frozePartial?: boolean
+  frozenPartial?: string
   active?: boolean
   requestId?: number
   text?: string
@@ -21,7 +21,8 @@ type HelperEvent = {
 export type StagingAnchorEvent = {
   epoch: number
   rawCommittedEnd: number
-  frozePartial: boolean
+  /** The grey text the helper froze in place, as shown. */
+  frozenPartial: string
 }
 
 /** The box's text, returned for a `collect` request. */
@@ -36,6 +37,8 @@ export type NativeIndicatorEvents = {
   onAnchor?: (event: StagingAnchorEvent) => void
   onEditing?: (active: boolean) => void
   onCollected?: (collected: StagingCollected) => void
+  /** Shift+Return in the box: stop the Dictation and paste, like the shortcut. */
+  onSubmit?: () => void
 }
 
 export type NativeIndicatorHelper = {
@@ -110,8 +113,13 @@ export function createNativeIndicatorHelper(
               events.onAnchor?.({
                 epoch: event.epoch,
                 rawCommittedEnd: event.rawCommittedEnd,
-                frozePartial: event.frozePartial === true,
+                frozenPartial:
+                  typeof event.frozenPartial === 'string'
+                    ? event.frozenPartial
+                    : '',
               })
+            } else if (event.type === 'submit') {
+              events.onSubmit?.()
             } else if (event.type === 'editing') {
               events.onEditing?.(event.active === true)
             } else if (

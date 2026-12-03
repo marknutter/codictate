@@ -285,6 +285,9 @@ const win = setupWindow({
 })
 
 indicatorRef.current = setupIndicatorWindow({
+  // Shift+Return in the editable box: the same stop-and-paste as the Dictation Shortcut.
+  // `keyboard` is assigned below; this only runs once a Live Transcription is streaming.
+  onSubmit: () => void keyboard.commitActiveParakeetStream(),
   getSettings: () => UserAppConfig.getSettings(),
   getRecordingIndicatorPosition: () =>
     UserAppConfig.getRecordingIndicatorPosition(),

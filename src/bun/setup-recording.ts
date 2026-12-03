@@ -1141,8 +1141,16 @@ export const setupRecording = (
     await tryStopStream('abandon')
   }
 
+  /** Shift+Return in the editable Staging Overlay: end the Live Transcription and paste. */
+  const commitActiveParakeetStream = async () => {
+    if (streamSession === null) return
+    log('shortcut', 'Shift+Return in the Staging Overlay committing the stream')
+    await tryStopStream('commit')
+  }
+
   return {
     ...keyboard,
     stopActiveParakeetStream,
+    commitActiveParakeetStream,
   }
 }

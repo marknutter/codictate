@@ -54,9 +54,9 @@ while the window is wider for the Staging Overlay.
 | `quit` | | Exits the helper |
 
 On macOS `text` also carries `epoch` and `rawCommittedEnd`, and the helper reports
-`{"type":"anchor","epoch":…,"rawCommittedEnd":…,"frozePartial":…}` when the user types or moves
+`{"type":"anchor","epoch":…,"rawCommittedEnd":…,"frozenPartial":…}` when the user types or moves
 the cursor in the box, and `{"type":"editing","active":…}` when the box gains or loses keyboard
-focus. See [Editable box (macOS)](#editable-box-macos).
+focus, and `{"type":"submit"}` for Shift+Return. See [Editable box (macOS)](#editable-box-macos).
 
 `text` is drawn as `committed` followed immediately by `partial`, verbatim: the helper adds no
 separator, so `partial` carries its own leading space. `committed` is text Parakeet will not
@@ -127,14 +127,15 @@ Live Transcription because `streaming` is an active status.
 The text is an `NSTextView` the user can click into and edit while the Dictation keeps running.
 
 - The box holds the user's text plus one live range, the speech chunk Bun is still sending.
-  Committed speech is full colour; the segment in progress is grey and read-only until it
-  commits at the next pause, so an edit can never lose words Parakeet is still revising.
-- Typing or moving the cursor anchors: committed speech freezes in place, the grey segment is
-  pulled out, and a new live range starts at the cursor. Bun then sends only speech after the
-  anchor (`src/bun/utils/window/staging-anchor.ts`), so new speech lands where the cursor is.
-  A space is added between inserted speech and adjacent text.
+  Committed speech is full colour; the segment in progress is grey until Parakeet commits it
+  at the next pause.
+- Typing or clicking anchors: everything the box shows, grey included, freezes in place as
+  ordinary text, and a new live range starts at the cursor. Bun then skips the frozen words
+  and sends only later speech (`src/bun/utils/window/staging-anchor.ts`), so new words land at
+  the cursor and nothing already shown moves. Parakeet's later revisions to frozen words are
+  ignored. A space is added between inserted speech and adjacent text.
 - The Scratch Command applies to the live chunk only, never to typed text.
-- Pressing the Dictation Shortcut stops as usual. If the box was edited, Bun sends the final
+- Pressing the Dictation Shortcut, or Shift+Return in the box, stops as usual. If the box was edited, Bun sends the final
   transcript into it, takes its text with `collect`, focus returns to the previous app, and the
   box is pasted verbatim (`outcomeFromEditedText`: no Dictionary, brand table, Self-correction
   cleanup or Formatting Mode, which would rewrite typed text). An unedited Dictation goes

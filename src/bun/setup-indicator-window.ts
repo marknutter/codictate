@@ -109,6 +109,8 @@ export function setupIndicatorWindow(deps: {
   getRecordingIndicatorPosition: () => AppSettings['recordingIndicatorPosition']
   saveRecordingIndicatorPosition: (x: number, y: number) => void | Promise<void>
   getOnboardingIndicatorPreviewMode: () => RecordingIndicatorMode | null
+  /** Shift+Return in the editable box: stop the Live Transcription and paste. */
+  onSubmit?: () => void
 }): IndicatorWindowHandle {
   let lastStatus: AppStatus = 'ready'
   /** Anchor bookkeeping for the editable box: which speech is still live. */
@@ -368,6 +370,9 @@ export function setupIndicatorWindow(deps: {
           cancelPendingText()
           sendText(shapeForOverlay(latestUpdate))
         }
+      },
+      onSubmit: () => {
+        if (lastStatus === 'streaming') deps.onSubmit?.()
       },
       onEditing: (active) => {
         editing = active
